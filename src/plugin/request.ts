@@ -58,7 +58,7 @@ import {
   needsThinkingRecovery,
 } from "./thinking-recovery";
 import { sanitizeCrossModelPayloadInPlace } from "./transform/cross-model-sanitizer";
-import { isGemini3Model, isImageGenerationModel, buildImageGenerationConfig, applyGeminiTransforms } from "./transform";
+import { isGemini3Model, isImageGenerationModel, buildImageGenerationConfig, applyGeminiTransforms, isThinkingLevelModel, isGemini4Model } from "./transform";
 import {
   resolveModelWithTier,
   resolveModelWithVariant,
@@ -924,18 +924,23 @@ export function prepareAntigravityRequest(
           requestPayload.providerOptions as Record<string, unknown> | undefined,
           rawGenerationConfig
         );
-        const isGemini3 = effectiveModel.toLowerCase().includes("gemini-3");
+        // Gemini 3 and Gemini 4 take a thinkingLevel string instead of a numeric budget
+        const usesThinkingLevel = isThinkingLevelModel(effectiveModel);
 
         log.debug(`[ThinkingResolution] rawModel=${rawModel} resolvedModel=${effectiveModel} resolvedTier=${tierThinkingLevel ?? "none"} variantLevel=${variantConfig?.thinkingLevel ?? "none"} variantBudget=${variantConfig?.thinkingBudget ?? "none"} providerOptions.google=${JSON.stringify((requestPayload.providerOptions as any)?.google ?? null)} generationConfig.thinkingConfig=${JSON.stringify((rawGenerationConfig as any)?.thinkingConfig ?? null)}`);
 
-        if (variantConfig?.thinkingLevel && isGemini3) {
-          // Gemini 3 native format - use thinkingLevel directly
+        if (variantConfig?.thinkingLevel && usesThinkingLevel) {
+          // Gemini 3/4 native format - use thinkingLevel directly
           tierThinkingLevel = variantConfig.thinkingLevel;
           tierThinkingBudget = undefined;
         } else if (variantConfig?.thinkingBudget) {
-          if (isGemini3) {
-            // Legacy format for Gemini 3 - convert with deprecation warning
-            log.warn("[Deprecated] Using thinkingBudget for Gemini 3 model. Use thinkingLevel instead.");
+          if (isGemini4Model(effectiveModel) && tierThinkingLevel) {
+            // The Gemini 4 level suffix is part of the selected backend ID; a legacy
+            // budget does not override it (and could not express "xhigh").
+            log.debug(`[ThinkingResolution] ignoring thinkingBudget for ${effectiveModel}, level suffix wins`);
+          } else if (usesThinkingLevel) {
+            // Legacy format for Gemini 3/4 - convert with deprecation warning
+            log.warn("[Deprecated] Using thinkingBudget for a Gemini 3/4 model. Use thinkingLevel instead.");
             tierThinkingLevel = variantConfig.thinkingBudget <= 8192 ? "low"
               : variantConfig.thinkingBudget <= 16384 ? "medium" : "high";
             tierThinkingBudget = undefined;
@@ -1010,7 +1015,10 @@ export function prepareAntigravityRequest(
         } else {
           const finalThinkingConfig = resolveThinkingConfig(
             effectiveUserThinkingConfig,
-            isClaudeSonnetNonThinking ? false : (resolved.isThinkingModel ?? isThinkingCapableModel(effectiveModel)),
+            isClaudeSonnetNonThinking
+              ? false
+              // An explicit thinkingLevel (model suffix or variant) always enables thinking
+              : Boolean(tierThinkingLevel) || (resolved.isThinkingModel ?? isThinkingCapableModel(effectiveModel)),
             isClaude,
             hasAssistantHistory,
           );
@@ -1032,7 +1040,7 @@ export function prepareAntigravityRequest(
                   : {}),
               };
             } else if (tierThinkingLevel) {
-              // Gemini 3 uses thinkingLevel string (low/medium/high)
+              // Gemini 3/4 use a thinkingLevel string (low/medium/high, Gemini 4 also xhigh)
               thinkingConfig = {
                 includeThoughts: normalizedThinking.includeThoughts,
                 thinkingLevel: tierThinkingLevel,

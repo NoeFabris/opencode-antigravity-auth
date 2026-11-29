@@ -84,6 +84,12 @@ const TIER_REGEX = /-(minimal|low|medium|high)$/;
 const QUOTA_PREFIX_REGEX = /^antigravity-/i;
 const GEMINI_3_PRO_REGEX = /^gemini-3(?:\.\d+)?-pro/i;
 const GEMINI_3_FLASH_REGEX = /^gemini-3(?:\.\d+)?-flash/i;
+const GEMINI_4_REGEX = /(?:^|-)gemini-4(?:[.-]|$)/i;
+/**
+ * Gemini 4 IDs carry the thinking level as part of the real backend ID
+ * (e.g. gemini-4-carbon-high, gemini-4-neon-xhigh). Gemini 4 also accepts "xhigh".
+ */
+const GEMINI_4_LEVEL_SUFFIX_REGEX = /-(minimal|low|medium|high|xhigh)$/i;
 
 // ANTIGRAVITY_ONLY_MODELS removed - all models now default to antigravity
 
@@ -158,6 +164,18 @@ function isGemini3FlashModel(model: string): boolean {
   return GEMINI_3_FLASH_REGEX.test(model);
 }
 
+export function isGemini4Model(model: string): boolean {
+  return GEMINI_4_REGEX.test(model);
+}
+
+/**
+ * True for models configured with a thinkingLevel string instead of a numeric
+ * thinkingBudget: Gemini 3 and Gemini 4.
+ */
+export function isThinkingLevelModel(model: string): boolean {
+  return model.toLowerCase().includes("gemini-3") || isGemini4Model(model);
+}
+
 /**
  * True for advertised model IDs whose tier-like suffix must not be stripped.
  * Accepts names with or without the "antigravity-" quota prefix.
@@ -204,6 +222,15 @@ export function resolveModelWithTier(requestedModel: string, options: ModelResol
   const preferGeminiCli = options.cli_first === true && !isAntigravity && !isImageModel && !isClaudeModel;
   const quotaPreference = preferGeminiCli ? "gemini-cli" as const : "antigravity" as const;
   const explicitQuota = isAntigravity || isImageModel;
+
+  // Gemini 4: the level suffix is part of the backend model ID and is never
+  // stripped or aliased; it only selects the thinkingLevel sent with the request.
+  if (isGemini4Model(modelWithoutQuota) && !isImageModel) {
+    const level = modelWithoutQuota.match(GEMINI_4_LEVEL_SUFFIX_REGEX)?.[1]?.toLowerCase();
+    return level
+      ? { actualModel: modelWithoutQuota, thinkingLevel: level, isThinkingModel: true, quotaPreference, explicitQuota }
+      : { actualModel: modelWithoutQuota, isThinkingModel: false, quotaPreference, explicitQuota };
+  }
 
   const isGemini3 = modelWithoutQuota.toLowerCase().startsWith("gemini-3");
   const skipAlias = isAntigravity && isGemini3;
@@ -413,9 +440,14 @@ export function resolveModelWithVariant(
   }
 
   const budget = variantConfig.thinkingBudget;
-  const isGemini3 = base.actualModel.toLowerCase().includes("gemini-3");
 
-  if (isGemini3) {
+  // A Gemini 4 level suffix is part of the selected backend ID; a legacy budget
+  // does not override it (and could not express "xhigh").
+  if (isGemini4Model(base.actualModel) && base.thinkingLevel) {
+    return base;
+  }
+
+  if (isThinkingLevelModel(base.actualModel)) {
     const level = budgetToGemini3Level(budget);
     const isAntigravityGemini3Pro = base.quotaPreference === "antigravity" &&
       isGemini3ProModel(base.actualModel) &&

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   ADVERTISED_TIER_SUFFIX_MODEL_IDS,
   isAdvertisedTierSuffixModel,
+  isThinkingLevelModel,
   resolveModelWithTier,
   resolveModelWithVariant,
   resolveModelForHeaderStyle,
@@ -378,5 +379,70 @@ describe("advertised tier-suffix model IDs", () => {
     expect(resolveModelWithTier("claude-opus-4-6-thinking-high").actualModel).toBe("claude-opus-4-6-thinking");
     expect(resolveModelWithTier("gemini-3-pro-high").actualModel).toBe("gemini-3-pro");
     expect(resolveModelForHeaderStyle("gemini-3-pro-high", "antigravity").actualModel).toBe("gemini-3-pro-high");
+  });
+});
+
+describe("Gemini 4 thinking levels", () => {
+  it.each([
+    ["gemini-4-carbon-high", "high"],
+    ["gemini-4-neon-xhigh", "xhigh"],
+    ["gemini-4-argon-high", "high"],
+    ["gemini-4-hydrogen-low", "low"],
+  ])("derives the level from %s and keeps the backend ID", (modelId, level) => {
+    for (const requested of [modelId, `antigravity-${modelId}`]) {
+      const result = resolveModelWithTier(requested);
+      expect(result.actualModel).toBe(modelId);
+      expect(result.thinkingLevel).toBe(level);
+      expect(result.thinkingBudget).toBeUndefined();
+      expect(result.isThinkingModel).toBe(true);
+    }
+  });
+
+  it("passes a suffixed Gemini 4 ID through unchanged before the catalog registered it (as before)", () => {
+    expect(isAdvertisedTierSuffixModel("gemini-4-carbon-high")).toBe(false);
+    expect(resolveModelWithTier("antigravity-gemini-4-carbon-high").actualModel).toBe("gemini-4-carbon-high");
+  });
+
+  it("routes through resolveModelForHeaderStyle unchanged", () => {
+    const result = resolveModelForHeaderStyle("antigravity-gemini-4-neon-xhigh", "antigravity");
+    expect(result.actualModel).toBe("gemini-4-neon-xhigh");
+    expect(result.thinkingLevel).toBe("xhigh");
+  });
+
+  it("sends no level for a Gemini 4 ID without a level suffix", () => {
+    const result = resolveModelWithTier("antigravity-gemini-4-carbon");
+    expect(result.actualModel).toBe("gemini-4-carbon");
+    expect(result.thinkingLevel).toBeUndefined();
+    expect(result.thinkingBudget).toBeUndefined();
+    expect(result.isThinkingModel).toBe(false);
+  });
+
+  it("keeps the suffix level when a variant thinking budget is applied", () => {
+    const result = resolveModelWithVariant("antigravity-gemini-4-neon-xhigh", { thinkingBudget: 4096 });
+    expect(result.actualModel).toBe("gemini-4-neon-xhigh");
+    expect(result.thinkingLevel).toBe("xhigh");
+    expect(result.thinkingBudget).toBeUndefined();
+  });
+
+  it("maps a variant thinking budget to a level for a Gemini 4 ID without suffix", () => {
+    const result = resolveModelWithVariant("antigravity-gemini-4-carbon", { thinkingBudget: 4096 });
+    expect(result.actualModel).toBe("gemini-4-carbon");
+    expect(result.thinkingLevel).toBe("low");
+    expect(result.thinkingBudget).toBeUndefined();
+  });
+
+  it("identifies level-based models", () => {
+    expect(isThinkingLevelModel("gemini-4-carbon-high")).toBe(true);
+    expect(isThinkingLevelModel("antigravity-gemini-4-neon-xhigh")).toBe(true);
+    expect(isThinkingLevelModel("gemini-3.8-flash-high")).toBe(true);
+    expect(isThinkingLevelModel("gemini-2.5-flash")).toBe(false);
+    expect(isThinkingLevelModel("claude-opus-4-6-thinking")).toBe(false);
+    expect(isThinkingLevelModel("gemini-40-pro")).toBe(false);
+  });
+
+  it("leaves Gemini 3 tier handling unchanged", () => {
+    expect(resolveModelWithTier("antigravity-gemini-3-flash-high").thinkingLevel).toBe("high");
+    expect(resolveModelWithTier("antigravity-gemini-3-flash").thinkingLevel).toBe("low");
+    expect(resolveModelForHeaderStyle("gemini-3-flash-high", "antigravity").actualModel).toBe("gemini-3-flash");
   });
 });
