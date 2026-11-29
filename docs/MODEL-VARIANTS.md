@@ -42,7 +42,22 @@ The plugin accepts different variant formats depending on the model family:
 |--------------|----------------|---------|
 | **Claude** | `thinkingConfig.thinkingBudget` | `{ "thinkingConfig": { "thinkingBudget": 8192 } }` |
 | **Gemini 3** | `thinkingLevel` | `{ "thinkingLevel": "high" }` |
+| **Gemini 4** | `thinkingLevel` | `{ "thinkingLevel": "high" }` |
 | **Gemini 2.5** | `thinkingConfig.thinkingBudget` | `{ "thinkingConfig": { "thinkingBudget": 8192 } }` |
+
+---
+
+## Gemini 4 Thinking Levels
+
+Gemini 4 model IDs returned by `fetchAvailableModels` carry the thinking level as part
+of the backend ID, for example `gemini-4-carbon-high` or `gemini-4-neon-xhigh`. The ID is
+sent unchanged, and the suffix is sent as `thinkingLevel` (e.g. `low`, `high`, `xhigh`).
+
+- A `thinkingLevel` from a variant or `providerOptions.google` takes priority over the suffix.
+- A legacy `thinkingBudget` does not override the suffix (it cannot express `xhigh`).
+- A Gemini 4 ID without a level suffix gets a `thinkingLevel` only from a variant or a
+  legacy budget. With neither, the plugin adds no `thinkingConfig` (one sent by the client
+  is passed through as before), so the backend default applies.
 
 ---
 
@@ -138,7 +153,7 @@ You can define custom budgets:
 
 ## Legacy Budget Format (Deprecated)
 
-For Gemini 3 models, the old `thinkingBudget` format is still supported but deprecated:
+For Gemini 3 models, and Gemini 4 IDs without a level suffix, the old `thinkingBudget` format is still supported but deprecated:
 
 | Budget Range | Maps to Level |
 |--------------|---------------|

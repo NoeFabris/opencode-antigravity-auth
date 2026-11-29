@@ -26,6 +26,8 @@ export {
   MODEL_ALIASES,
   THINKING_TIER_BUDGETS,
   GEMINI_3_THINKING_LEVELS,
+  isThinkingLevelModel,
+  isGemini4Model,
 } from "./model-resolver";
 export type { VariantConfig } from "./model-resolver";
 

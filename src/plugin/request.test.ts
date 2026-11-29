@@ -534,6 +534,69 @@ describe("request.ts", () => {
     const mockAccessToken = "test-token";
     const mockProjectId = "test-project";
 
+    describe("Gemini 4 thinking level (and unchanged neighbours)", () => {
+      const thinkingConfigFor = (model: string, extra: Record<string, unknown> = {}) => {
+        const result = prepareAntigravityRequest(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
+          { method: "POST", body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "hi" }] }], ...extra }) },
+          mockAccessToken,
+          mockProjectId,
+        );
+        const body = JSON.parse(result.init.body as string);
+        return { model: body.model, thinkingConfig: body.request?.generationConfig?.thinkingConfig };
+      };
+
+      it("sends the level from the model suffix", () => {
+        expect(thinkingConfigFor("antigravity-gemini-4-carbon-high")).toEqual({
+          model: "gemini-4-carbon-high",
+          thinkingConfig: { includeThoughts: true, thinkingLevel: "high" },
+        });
+        expect(thinkingConfigFor("antigravity-gemini-4-neon-xhigh").thinkingConfig)
+          .toEqual({ includeThoughts: true, thinkingLevel: "xhigh" });
+      });
+
+      it("lets a variant thinkingLevel override the suffix", () => {
+        const { model, thinkingConfig } = thinkingConfigFor("antigravity-gemini-4-carbon-high", {
+          providerOptions: { google: { thinkingLevel: "low" } },
+        });
+        expect(model).toBe("gemini-4-carbon-high");
+        expect(thinkingConfig).toEqual({ includeThoughts: true, thinkingLevel: "low" });
+      });
+
+      it("sends a variant thinkingLevel for a Gemini 4 ID without suffix", () => {
+        expect(thinkingConfigFor("antigravity-gemini-4-carbon", {
+          providerOptions: { google: { thinkingLevel: "medium" } },
+        }).thinkingConfig).toEqual({ includeThoughts: true, thinkingLevel: "medium" });
+      });
+
+      it("keeps the suffix level when a legacy thinking budget is sent", () => {
+        expect(thinkingConfigFor("antigravity-gemini-4-neon-xhigh", {
+          providerOptions: { google: { thinkingConfig: { thinkingBudget: 32768 } } },
+        }).thinkingConfig).toEqual({ includeThoughts: true, thinkingLevel: "xhigh" });
+        expect(thinkingConfigFor("antigravity-gemini-4-carbon-high", {
+          generationConfig: { thinkingConfig: { includeThoughts: true, thinkingBudget: 4096 } },
+        }).thinkingConfig).toEqual({ includeThoughts: true, thinkingLevel: "high" });
+      });
+
+      it("maps a legacy thinking budget to a level for a Gemini 4 ID without suffix", () => {
+        expect(thinkingConfigFor("antigravity-gemini-4-carbon", {
+          generationConfig: { thinkingConfig: { includeThoughts: true, thinkingBudget: 4096 } },
+        }).thinkingConfig).toEqual({ includeThoughts: true, thinkingLevel: "low" });
+      });
+
+      it("sends no thinkingConfig for a Gemini 4 ID without suffix or variant", () => {
+        expect(thinkingConfigFor("antigravity-gemini-4-carbon").thinkingConfig).toBeUndefined();
+      });
+
+      it("keeps the numeric budget for Gemini 2.5", () => {
+        const { thinkingConfig } = thinkingConfigFor("gemini-2.5-flash", {
+          generationConfig: { thinkingConfig: { includeThoughts: true, thinkingBudget: 4096 } },
+        });
+        expect(thinkingConfig?.thinkingLevel).toBeUndefined();
+        expect(thinkingConfig?.thinkingBudget).toBe(4096);
+      });
+    });
+
     it("returns unchanged request for non-generative-language URLs", () => {
       const result = prepareAntigravityRequest(
         "https://example.com/api",
