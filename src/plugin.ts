@@ -326,6 +326,14 @@ function selectBestVerificationUrl(urls: string[]): string | undefined {
   return unique[0];
 }
 
+function isSubscriptionRequiredError(bodyText: string): boolean {
+  const lower = decodeEscapedText(bodyText).toLowerCase();
+  return (
+    lower.includes("subscription_required") ||
+    (lower.includes("cloudaicompanion.googleapis.com") && lower.includes("#3501"))
+  );
+}
+
 function extractVerificationErrorDetails(bodyText: string): {
   validationRequired: boolean;
   message?: string;
@@ -2350,6 +2358,29 @@ export const createAntigravityPlugin = (providerId: string) => async (
                     shouldSwitchAccount = true;
                     break;
                   }
+
+                  if (
+                    headerStyle === "gemini-cli" &&
+                    family === "gemini" &&
+                    isSubscriptionRequiredError(errorBodyText)
+                  ) {
+                    const geminiCliCooldownMs = 60 * 60 * 1000;
+                    accountManager.markRateLimited(account, geminiCliCooldownMs, family, "gemini-cli");
+                    accountManager.requestSaveToDisk();
+                    pushDebug(`gemini-cli subscription required (403 #3501): cooling down gemini-cli for account ${account.index}`);
+
+                    if (
+                      allowQuotaFallback &&
+                      !accountManager.isRateLimitedForHeaderStyle(account, family, "antigravity", model)
+                    ) {
+                      headerStyle = "antigravity";
+                      continue;
+                    }
+
+                    lastFailure = createFailureContext(response);
+                    shouldSwitchAccount = true;
+                    break;
+                  }
                 }
 
                 const shouldRetryEndpoint = (
@@ -3532,4 +3563,5 @@ export const __testExports = {
   getHeaderStyleFromUrl,
   resolveHeaderRoutingDecision,
   resolveQuotaFallbackHeaderStyle,
+  isSubscriptionRequiredError,
 };

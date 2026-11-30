@@ -201,6 +201,30 @@ function isRateLimitedForFamily(account: ManagedAccount, family: ModelFamily, mo
   return antigravityIsLimited && cliIsLimited;
 }
 
+function getPoolWaitTimeMs(
+  account: ManagedAccount,
+  family: ModelFamily,
+  headerStyle: HeaderStyle,
+  model?: string | null,
+): number | undefined {
+  const now = nowMs();
+  const baseKey = getQuotaKey(family, headerStyle);
+  const baseReset = account.rateLimitResetTimes[baseKey];
+  const modelKey = model ? getQuotaKey(family, headerStyle, model) : null;
+  const modelReset =
+    modelKey && modelKey !== baseKey ? account.rateLimitResetTimes[modelKey] : undefined;
+
+  let maxWait: number | undefined;
+  if (baseReset !== undefined) {
+    maxWait = Math.max(0, baseReset - now);
+  }
+  if (modelReset !== undefined) {
+    const modelWait = Math.max(0, modelReset - now);
+    maxWait = maxWait !== undefined ? Math.max(maxWait, modelWait) : modelWait;
+  }
+  return maxWait;
+}
+
 function isRateLimitedForHeaderStyle(account: ManagedAccount, family: ModelFamily, headerStyle: HeaderStyle, model?: string | null): boolean {
   clearExpiredRateLimits(account);
   
@@ -990,20 +1014,16 @@ export class AccountManager {
         const t = a.rateLimitResetTimes.claude;
         if (t !== undefined) waitTimes.push(Math.max(0, t - nowMs()));
       } else if (strict && headerStyle) {
-        const key = getQuotaKey(family, headerStyle, model);
-        const t = a.rateLimitResetTimes[key];
-        if (t !== undefined) waitTimes.push(Math.max(0, t - nowMs()));
+        const wait = getPoolWaitTimeMs(a, family, headerStyle, model);
+        if (wait !== undefined) waitTimes.push(wait);
       } else {
         // For Gemini, account becomes available when EITHER pool expires for this model/family
-        const antigravityKey = getQuotaKey(family, "antigravity", model);
-        const cliKey = getQuotaKey(family, "gemini-cli", model);
+        const t1 = getPoolWaitTimeMs(a, family, "antigravity", model);
+        const t2 = getPoolWaitTimeMs(a, family, "gemini-cli", model);
 
-        const t1 = a.rateLimitResetTimes[antigravityKey];
-        const t2 = a.rateLimitResetTimes[cliKey];
-        
         const accountWait = Math.min(
-          t1 !== undefined ? Math.max(0, t1 - nowMs()) : Infinity,
-          t2 !== undefined ? Math.max(0, t2 - nowMs()) : Infinity
+          t1 ?? Infinity,
+          t2 ?? Infinity,
         );
         if (accountWait !== Infinity) waitTimes.push(accountWait);
       }
